@@ -1,0 +1,356 @@
+---
+title: "Do Sleep and Screen Time Relate to Academic Performance?"
+subtitle: "An exploratory analysis of student lifestyle habits and CGPA"
+author: "Michael Tomback"
+date: 11/10/26
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    code-fold: true
+    embed-resources: true
+    theme: cosmo
+execute:
+  warning: false
+  message: false
+---
+
+## Introduction
+
+Sleep and screen use are part of many students' daily routines. This project investigates whether students who report different amounts of sleep and screen time also tend to have different academic performance.
+
+The central question is:
+
+**Are sleep duration and daily screen time associated with students' CGPA?**
+
+The analysis uses the *Student Sleep, Screen Time & Academic Performance* dataset from Kaggle. The dataset is described by its source as containing 500 synthetic student records. Since the observations are synthetic, results describe patterns in this dataset and should not be generalized to all students. Also, observational associations do not establish that sleep or screen time causes a change in CGPA.
+
+## 1. Load the data and packages
+
+
+```{r}
+# Install packages once if they are not already installed.
+packages <- c("tidyverse", "janitor", "broom", "knitr")
+missing_packages <- packages[!packages %in% rownames(installed.packages())]
+if (length(missing_packages) > 0) {
+  install.packages(missing_packages)
+}
+
+library(tidyverse)
+library(janitor)
+library(broom)
+library(knitr)
+
+# Read the downloaded Kaggle CSV.
+csv_file <- "student_sleep_screen_time_academic_performance.csv"
+
+if (!file.exists(csv_file)) {
+  stop(
+    paste0(
+      "Could not find ", csv_file,
+      ". Download the CSV from Kaggle and put it in the data/ folder, ",
+      "or change csv_file to the correct location."
+    )
+  )
+}
+
+students_raw <- readr::read_csv(csv_file, show_col_types = FALSE)
+students <- students_raw |> janitor::clean_names()
+
+# Basic checks
+cat("Rows:", nrow(students), "\n")
+cat("Columns:", ncol(students), "\n")
+names(students)
+head(students)
+```
+
+The assignment requires at least 400 total data cells (rows multiplied by columns). The following check reports whether this dataset meets that requirement.
+
+```{r}
+data_cells <- nrow(students) * ncol(students)
+
+tibble(
+  rows = nrow(students),
+  columns = ncol(students),
+  rows_times_columns = data_cells,
+  meets_400_cell_requirement = data_cells >= 400
+) |> knitr::kable()
+```
+
+## 2. Understand and clean the data
+
+
+```{r}
+glimpse(students)
+
+students |> summary()
+
+missing_summary <- tibble(
+  variable = names(students),
+  missing_count = map_int(students, ~ sum(is.na(.x))),
+  missing_percent = round(100 * missing_count / nrow(students), 1)
+) |>
+  arrange(desc(missing_count))
+
+missing_summary |> knitr::kable()
+
+sum(duplicated(students))
+```
+
+
+```{r}
+# Find the first matching column name from a list of possible names.
+find_column <- function(data, candidates, description) {
+  found <- intersect(candidates, names(data))
+
+  if (length(found) == 0) {
+    stop(
+      paste0(
+        "Could not identify the ", description, " column. Available columns: ",
+        paste(names(data), collapse = ", "),
+        ". Add the correct cleaned column name to the candidate list."
+      )
+    )
+  }
+
+  found[[1]]
+}
+
+sleep_col <- find_column(
+  students,
+  c("avg_sleep_hours_weekday", "sleep_hours", "sleep_duration",
+    "hours_of_sleep", "sleep_time"),
+  "sleep duration"
+)
+
+screen_col <- find_column(
+  students,
+  c("daily_screen_time_hours", "screen_time_hours", "screen_time",
+    "screen_hours", "daily_screen_time", "total_screen_time"),
+  "screen time"
+)
+
+gpa_col <- find_column(
+  students,
+  c("cgpa", "gpa", "academic_score", "academic_performance",
+    "performance_score", "grade", "grades"),
+  "academic performance (CGPA)"
+)
+
+cat("Sleep variable:", sleep_col, "\n")
+cat("Screen-time variable:", screen_col, "\n")
+cat("Academic-performance variable:", gpa_col, "\n")
+```
+
+```{r}
+analysis_data <- students |>
+  transmute(
+    sleep_hours = readr::parse_number(as.character(.data[[sleep_col]])),
+    screen_time_hours = readr::parse_number(as.character(.data[[screen_col]])),
+    gpa = readr::parse_number(as.character(.data[[gpa_col]]))
+  ) |>
+  filter(
+    is.finite(sleep_hours),
+    is.finite(screen_time_hours),
+    is.finite(gpa)
+  )
+
+tibble(
+  original_rows = nrow(students),
+  rows_used = nrow(analysis_data),
+  rows_removed = nrow(students) - nrow(analysis_data)
+) |> knitr::kable()
+
+summary(analysis_data)
+```
+
+
+```{r}
+range_check <- analysis_data |>
+  summarize(
+    min_sleep = min(sleep_hours),
+    max_sleep = max(sleep_hours),
+    min_screen_time = min(screen_time_hours),
+    max_screen_time = max(screen_time_hours),
+    min_gpa = min(gpa),
+    max_gpa = max(gpa)
+  )
+
+range_check |> knitr::kable()
+```
+
+## 3. Exploratory data analysis
+
+### 3.1 Distribution of CGPA
+
+This histogram shows how academic performance is distributed in the dataset.
+
+```{r}
+ggplot(analysis_data, aes(x = gpa)) +
+  geom_histogram(bins = 20, color = "white", fill = "steelblue") +
+  labs(
+    title = "Distribution of Student CGPA",
+    x = "CGPA",
+    y = "Number of students"
+  ) +
+  theme_minimal()
+```
+
+### 3.2 Sleep duration and CGPA
+
+The scatterplot shows each student's reported sleep duration and CGPA. The fitted line summarizes the overall linear trend.
+
+```{r}
+ggplot(analysis_data, aes(x = sleep_hours, y = gpa)) +
+  geom_point(alpha = 0.65, color = "steelblue") +
+  geom_smooth(method = "lm", se = TRUE, color = "darkred") +
+  labs(
+    title = "Sleep Duration and Academic Performance",
+    x = "Sleep duration (hours)",
+    y = "CGPA",
+    subtitle = "The shaded region is the 95% confidence band for the fitted mean"
+  ) +
+  theme_minimal()
+```
+
+### 3.3 Screen time and CGPA
+
+This plot investigates whether higher reported screen time tends to occur alongside higher or lower CGPA.
+
+```{r}
+ggplot(analysis_data, aes(x = screen_time_hours, y = gpa)) +
+  geom_point(alpha = 0.65, color = "darkorange") +
+  geom_smooth(method = "lm", se = TRUE, color = "darkred") +
+  labs(
+    title = "Daily Screen Time and Academic Performance",
+    x = "Screen time (hours per day)",
+    y = "CGPA",
+    subtitle = "The shaded region is the 95% confidence band for the fitted mean"
+  ) +
+  theme_minimal()
+```
+
+### 3.4 Compare students with lower and higher screen time
+
+
+```{r}
+screen_median <- median(analysis_data$screen_time_hours)
+
+analysis_data <- analysis_data |>
+  mutate(
+    screen_group = if_else(
+      screen_time_hours <= screen_median,
+      "At or below median",
+      "Above median"
+    ),
+    screen_group = factor(
+      screen_group,
+      levels = c("At or below median", "Above median")
+    )
+  )
+
+ggplot(analysis_data, aes(x = screen_group, y = gpa, fill = screen_group)) +
+  geom_boxplot(alpha = 0.8, show.legend = FALSE) +
+  labs(
+    title = "CGPA by Screen-Time Group",
+    x = "Screen-time group",
+    y = "CGPA"
+  ) +
+  theme_minimal()
+```
+
+## 4. Statistical analysis
+
+```{r}
+sleep_correlation <- cor.test(
+  analysis_data$sleep_hours,
+  analysis_data$gpa,
+  method = "pearson"
+)
+
+screen_correlation <- cor.test(
+  analysis_data$screen_time_hours,
+  analysis_data$gpa,
+  method = "pearson"
+)
+
+correlation_results <- tibble(
+  relationship = c("Sleep hours and CGPA", "Screen time and CGPA"),
+  correlation = c(
+    unname(sleep_correlation$estimate),
+    unname(screen_correlation$estimate)
+  ),
+  confidence_interval_low = c(
+    sleep_correlation$conf.int[1],
+    screen_correlation$conf.int[1]
+  ),
+  confidence_interval_high = c(
+    sleep_correlation$conf.int[2],
+    screen_correlation$conf.int[2]
+  ),
+  p_value = c(sleep_correlation$p.value, screen_correlation$p.value)
+) |>
+  mutate(across(where(is.numeric), ~ round(.x, 4)))
+
+correlation_results |> knitr::kable()
+```
+
+For each correlation test, the null hypothesis is that the population Pearson correlation is zero. A small p-value (commonly below 0.05) is evidence against that null hypothesis. Statistical significance does not mean that the relationship is large or practically important.
+
+### Multiple linear regression
+
+
+```{r}
+gpa_model <- lm(gpa ~ sleep_hours + screen_time_hours, data = analysis_data)
+
+broom::tidy(gpa_model, conf.int = TRUE) |>
+  mutate(across(where(is.numeric), ~ round(.x, 4))) |>
+  knitr::kable()
+
+broom::glance(gpa_model) |>
+  select(r.squared, adj.r.squared, sigma, statistic, p.value, df, nobs) |>
+  mutate(across(where(is.numeric), ~ round(.x, 4))) |>
+  knitr::kable()
+```
+
+Interpretation of the regression coefficients:
+
+- The `sleep_hours` coefficient estimates the expected CGPA difference associated with one additional hour of sleep, comparing students with the same screen-time value.
+- The `screen_time_hours` coefficient estimates the expected CGPA difference associated with one additional hour of screen time, comparing students with the same sleep value.
+- The p-values and confidence intervals help assess the uncertainty in these estimated associations.
+- \(R^2\) is the proportion of sample variation in CGPA explained by the two predictors in this fitted model. It does not measure causation.
+
+### Regression diagnostics
+
+The diagnostic plots help identify whether the linear model has obvious problems, such as strong curvature or unequal residual spread.
+
+```{r}
+par(mfrow = c(2, 2))
+plot(gpa_model)
+par(mfrow = c(1, 1))
+```
+
+## 5. Conclusion
+
+The purpose of this project was to investigate whether students' sleep duration and daily screen time are associated with their academic performance, as measured by cumulative GPA (CGPA). Using 493 observations from the Kaggle dataset, the analysis identified a meaningful positive relationship between sleep duration and academic performance, while the relationship between screen time and academic performance was considerably weaker.
+
+The correlation analysis found a positive correlation of approximately 0.435 between average weekday sleep duration and CGPA, with a p-value below 0.001. This provides strong statistical evidence of a positive linear association between the two variables. In contrast, the correlation between daily screen time and CGPA was approximately -0.046, with a p-value of 0.305. This indicates that there is insufficient statistical evidence of a linear relationship between screen time and academic performance in this dataset.
+
+The multiple linear regression model further supported these findings. After accounting for screen time, an additional hour of average weekday sleep was associated with an estimated 0.101 increase in CGPA. This relationship was statistically significant. However, screen time had an estimated coefficient of approximately -0.005 and was not statistically significant when accounting for sleep duration.
+
+The regression model produced an R-squared value of approximately 0.191, meaning that sleep duration and screen time together explained approximately 19.1% of the observed variation in CGPA. Although this demonstrates that sleep duration provides useful information about academic performance, most of the variation remains unexplained.
+
+Overall, the results suggest that sleep duration has a stronger association with academic performance than daily screen time in this dataset, although this may not be the causal reason. Other factors, including study habits, class attendance, stress, and individual circumstances, may also contribute to differences in academic performance.
+
+An important limitation of this project is that the Kaggle dataset consists of synthetic student records. Therefore, the findings demonstrate statistical relationships within the generated dataset and should not be interpreted as definitive conclusions about the broader student population.
+
+## 6. Reflection
+
+This project used R and the tidyverse to import, inspect, clean, visualize, and analyze a dataset. The analysis included exploratory graphs, Pearson correlation tests with confidence intervals, and multiple linear regression.
+
+Possible improvements include examining additional variables included in the CSV (limited in time), comparing nonlinear relationships, checking whether results change when unusual observations are investigated, and validating the findings on real student data collected with a clearly documented sampling method.
+
+## Data source
+
+Aamir, M. (2026). *Student Sleep, Screen Time & Academic Performance* [Dataset]. Kaggle.  
+<https://www.kaggle.com/datasets/aamir28/student-sleep-screen-time-and-academic-performance>
